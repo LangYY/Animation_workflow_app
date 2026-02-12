@@ -1,0 +1,212 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Enums ───────────────────────────────────────────────────────────────────
+
+enum ProjectStatus {
+  DRAFT
+  IN_PROGRESS
+  COMPLETED
+}
+
+enum AssetType {
+  CHARACTER
+  BACKGROUND
+  PROP
+  STYLE_REFERENCE
+  OTHER
+}
+
+enum GenerationStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+enum ExportType {
+  PDF
+  VIDEO
+  ARCHIVE
+}
+
+// ─── Models ──────────────────────────────────────────────────────────────────
+
+model Project {
+  id          String        @id @default(uuid())
+  name        String
+  description String?
+  status      ProjectStatus @default(DRAFT)
+  settings    Json?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  storyDirection StoryDirection?
+  storyOutline   StoryOutline?
+  scenes         Scene[]
+  assets         Asset[]
+  exportJobs     ExportJob[]
+
+  @@map("projects")
+}
+
+model StoryDirection {
+  id              String   @id @default(uuid())
+  projectId       String   @unique
+  genre           String?
+  targetAge       String?
+  artStyle        String?
+  colorPalette    String?
+  additionalNotes String?
+  rawPrompt       String?
+  aiResponse      String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@map("story_directions")
+}
+
+model StoryOutline {
+  id            String   @id @default(uuid())
+  projectId     String   @unique
+  title         String?
+  synopsis      String?
+  totalEpisodes Int?
+  rawPrompt     String?
+  aiResponse    String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  project  Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  episodes Episode[]
+
+  @@map("story_outlines")
+}
+
+model Episode {
+  id            String   @id @default(uuid())
+  outlineId     String
+  episodeNumber Int
+  title         String?
+  synopsis      String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  outline StoryOutline @relation(fields: [outlineId], references: [id], onDelete: Cascade)
+  scenes  Scene[]
+
+  @@map("episodes")
+}
+
+model Scene {
+  id          String   @id @default(uuid())
+  projectId   String
+  episodeId   String?
+  sceneNumber Int
+  title       String?
+  description String?
+  dialogues   Json?
+  cameraAngle String?
+  duration    Float?
+  rawPrompt   String?
+  aiResponse  String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  project         Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  episode         Episode?         @relation(fields: [episodeId], references: [id], onDelete: SetNull)
+  generatedImages GeneratedImage[]
+  generatedVideos GeneratedVideo[]
+
+  @@map("scenes")
+}
+
+model Asset {
+  id           String    @id @default(uuid())
+  projectId    String?
+  name         String
+  type         AssetType @default(OTHER)
+  description  String?
+  fileUrl      String?
+  thumbnailUrl String?
+  tags         String[]
+  metadata     Json?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  project Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+
+  @@map("assets")
+}
+
+model GeneratedImage {
+  id             String           @id @default(uuid())
+  sceneId        String
+  prompt         String
+  resolvedPrompt String?
+  imageUrl       String?
+  thumbnailUrl   String?
+  status         GenerationStatus @default(PENDING)
+  provider       String?
+  metadata       Json?
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  scene          Scene            @relation(fields: [sceneId], references: [id], onDelete: Cascade)
+  generatedVideo GeneratedVideo?
+
+  @@map("generated_images")
+}
+
+model GeneratedVideo {
+  id             String           @id @default(uuid())
+  sceneId        String
+  imageId        String?          @unique
+  prompt         String
+  resolvedPrompt String?
+  videoUrl       String?
+  thumbnailUrl   String?
+  status         GenerationStatus @default(PENDING)
+  provider       String?
+  duration       Float?
+  metadata       Json?
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  scene Scene          @relation(fields: [sceneId], references: [id], onDelete: Cascade)
+  image GeneratedImage? @relation(fields: [imageId], references: [id], onDelete: SetNull)
+
+  @@map("generated_videos")
+}
+
+model ExportJob {
+  id        String           @id @default(uuid())
+  projectId String
+  type      ExportType
+  status    GenerationStatus @default(PENDING)
+  outputUrl String?
+  settings  Json?
+  error     String?
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@map("export_jobs")
+}
+
+model AppSetting {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
+
+  @@map("app_settings")
+}
