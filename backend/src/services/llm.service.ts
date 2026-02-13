@@ -180,15 +180,52 @@ class LLMService {
     return result.response.text();
   }
 
+  // ─── Helper: 从 LLM 响应中提取 JSON ────────────────────────────────
+
+  private extractJSON(text: string): unknown {
+    // 尝试直接解析
+    try { return JSON.parse(text); } catch { /* continue */ }
+
+    // 提取 ```json ... ``` 代码块
+    const fenceMatch = text.match(/```(?:json)?\s*\n?([\s\S]*?)```/);
+    if (fenceMatch) {
+      try { return JSON.parse(fenceMatch[1].trim()); } catch { /* continue */ }
+    }
+
+    // 提取第一个 { ... } 或 [ ... ]
+    const braceMatch = text.match(/(\{[\s\S]*\}|\[[\s\S]*\])/);
+    if (braceMatch) {
+      try { return JSON.parse(braceMatch[1]); } catch { /* continue */ }
+    }
+
+    return null;
+  }
+
   // ─── Business Methods ─────────────────────────────────────────────────
 
-  async generateStoryDirection(params: StoryDirectionParams): Promise<string> {
+  async generateStoryDirection(params: StoryDirectionParams): Promise<StoryDirectionResult> {
     const { genre, targetAge, artStyle, references } = params;
 
-    return this.chat([
+    const raw = await this.chat([
       {
         role: 'system',
-        content: '你是一位专业的儿童动画故事策划专家。你擅长为动画节目创作引人入胜、适龄的故事方向。你的回复应该富有创意、详细，并适合目标年龄段。注重积极主题、令人难忘的角色和教育价值，同时保持趣味性。请用中文回复。',
+        content: `你是一位专业的儿童动画故事策划专家。请用中文回复。
+
+你必须严格按以下 JSON 格式返回，不要包含任何 JSON 之外的文字：
+
+{
+  "theme": "整体主题和基调描述",
+  "characters": [
+    { "name": "角色名", "description": "角色描述" }
+  ],
+  "worldSetting": "场景/世界观设定",
+  "corePremise": "核心冲突或冒险前提",
+  "visualStyle": "视觉风格要点",
+  "colorPalette": "色彩方案建议",
+  "motifs": "反复出现的意象或符号",
+  "educationalThemes": "教育/道德主题",
+  "summary": "整合以上所有要素的完整故事方向描述（3-5段，供人阅读）"
+}`,
       },
       {
         role: 'user',
@@ -197,69 +234,93 @@ class LLMService {
 - 题材类型：${genre}
 - 目标年龄段：${targetAge}
 - 美术风格：${artStyle}
-${references ? `- 参考信息：${references}` : ''}
-
-请提供：
-1. 整体主题和基调
-2. 主要角色设定（3-5个角色，附简要描述）
-3. 场景/世界观设定
-4. 核心冲突或冒险前提
-5. 与美术风格匹配的视觉风格要点
-6. 色彩方案建议
-7. 反复出现的意象或符号
-8. 需要融入的教育/道德主题`,
+${references ? `- 参考信息：${references}` : ''}`,
       },
     ], 2048);
+
+    const parsed = this.extractJSON(raw) as StoryDirectionResult | null;
+    if (parsed && parsed.summary) return parsed;
+
+    // 回退：把纯文本包装为结构化结果
+    return {
+      theme: '', characters: [], worldSetting: '', corePremise: '',
+      visualStyle: '', colorPalette: '', motifs: '', educationalThemes: '',
+      summary: raw,
+    };
   }
 
-  async generateStoryOutline(params: StoryOutlineParams): Promise<string> {
+  async generateStoryOutline(params: StoryOutlineParams): Promise<StoryOutlineResult> {
     const { direction, episodeCount } = params;
 
-    return this.chat([
+    const raw = await this.chat([
       {
         role: 'system',
-        content: '你是一位专业的儿童动画编剧。你擅长创建结构清晰的故事大纲和分集规划。每一集应该有独立的故事弧线，同时推进整体叙事。内容需要适龄、引人入胜且具有教育意义。请用中文回复。',
+        content: `你是一位专业的儿童动画编剧。请用中文回复。
+
+你必须严格按以下 JSON 格式返回，不要包含任何 JSON 之外的文字：
+
+{
+  "title": "系列标题",
+  "synopsis": "整体故事简介（2-3段）",
+  "episodes": [
+    {
+      "episodeNumber": 1,
+      "title": "本集标题",
+      "synopsis": "本集剧情简介（3-5句）"
+    }
+  ],
+  "storyArc": "各集之间的故事弧线发展说明",
+  "summary": "整合以上所有要素的完整大纲描述（供人阅读）"
+}
+
+episodes 数组必须恰好包含 ${episodeCount} 个元素。`,
       },
       {
         role: 'user',
         content: `根据以下故事方向，创建包含 ${episodeCount} 集的详细故事大纲：
 
-故事方向：
-${direction}
-
-请提供：
-1. 系列标题
-2. 整体简介（2-3段）
-3. 每一集：
-   - 集号和标题
-   - 剧情简介（3-5句）
-   - 关键场景或时刻
-   - 角色成长要点
-   - 教育/道德主题
-4. 各集之间的故事弧线发展
-5. 季终集建议`,
+${direction}`,
       },
     ], 4096);
+
+    const parsed = this.extractJSON(raw) as StoryOutlineResult | null;
+    if (parsed && Array.isArray(parsed.episodes) && parsed.episodes.length > 0) return parsed;
+
+    // 回退
+    return {
+      title: '', synopsis: '', storyArc: '', summary: raw,
+      episodes: Array.from({ length: episodeCount }, (_, i) => ({
+        episodeNumber: i + 1, title: `第 ${i + 1} 集`, synopsis: '（AI 输出格式异常，请手动编辑）',
+      })),
+    };
   }
 
-  async generateSceneBreakdown(params: SceneBreakdownParams): Promise<string> {
+  async generateSceneBreakdown(params: SceneBreakdownParams): Promise<SceneBreakdownResult> {
     const { outline, episodeSynopsis } = params;
 
-    return this.chat([
+    const raw = await this.chat([
       {
         role: 'system',
-        content: `你是一位专业的儿童动画分镜师和导演。你擅长将剧集拆分为适合分镜制作的详细场景。每个场景应包含视觉描述、镜头角度、对白和时间安排。你的分镜应该便于动画制作。请用中文回复。
+        content: `你是一位专业的儿童动画分镜师和导演。请用中文回复。
 
-请严格按以下格式输出每个场景，方便系统解析：
+你必须严格按以下 JSON 格式返回，不要包含任何 JSON 之外的文字：
 
-场景 1：[标题]
-描述：[视觉描述]
-镜头：[镜头角度]
-对白：[对白内容]
-时长：[秒数]秒
+{
+  "scenes": [
+    {
+      "sceneNumber": 1,
+      "title": "场景标题",
+      "description": "详细视觉描述（包含场景地点、出场角色、画面内容）",
+      "cameraAngle": "镜头角度（全景/中景/近景/特写/俯拍/仰拍等）",
+      "dialogues": "对白台词（格式：角色名：台词内容。多条用换行分隔）",
+      "soundNotes": "音效或配乐提示",
+      "duration": 5
+    }
+  ],
+  "summary": "整体分镜概述（供人阅读）"
+}
 
-场景 2：[标题]
-...`,
+scenes 数组应包含 6-10 个场景。duration 为数字（秒）。`,
       },
       {
         role: 'user',
@@ -269,20 +330,51 @@ ${direction}
 ${outline}
 
 本集简介：
-${episodeSynopsis}
-
-请为本集创建 6-10 个场景，每个场景包含：
-1. 场景编号和标题
-2. 场景/地点描述
-3. 出场角色
-4. 详细视觉描述
-5. 镜头角度（全景、中景、近景、特写等）
-6. 对白台词（标注角色名）
-7. 音效或配乐提示
-8. 预计时长（秒）`,
+${episodeSynopsis}`,
       },
     ], 4096);
+
+    const parsed = this.extractJSON(raw) as SceneBreakdownResult | null;
+    if (parsed && Array.isArray(parsed.scenes) && parsed.scenes.length > 0) return parsed;
+
+    // 回退
+    return { scenes: [], summary: raw };
   }
+}
+
+// ─── Result Types ───────────────────────────────────────────────────────
+
+export interface StoryDirectionResult {
+  theme: string;
+  characters: { name: string; description: string }[];
+  worldSetting: string;
+  corePremise: string;
+  visualStyle: string;
+  colorPalette: string;
+  motifs: string;
+  educationalThemes: string;
+  summary: string;
+}
+
+export interface StoryOutlineResult {
+  title: string;
+  synopsis: string;
+  episodes: { episodeNumber: number; title: string; synopsis: string }[];
+  storyArc: string;
+  summary: string;
+}
+
+export interface SceneBreakdownResult {
+  scenes: {
+    sceneNumber: number;
+    title: string;
+    description: string;
+    cameraAngle: string;
+    dialogues: string;
+    soundNotes?: string;
+    duration: number;
+  }[];
+  summary: string;
 }
 
 export const llmService = new LLMService();
